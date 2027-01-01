@@ -1,3 +1,6 @@
+import { getErrorMessage } from './utils/errorUtils';
+import { normalizeOllamaHost, parseModelWithHost } from './utils/modelHost';
+
 interface Message {
   role: string;
   content: string;
@@ -20,16 +23,18 @@ export async function chatWithOllama(
   temperature?: number, // Add temperature parameter
   jsonOutput: boolean = false // Add jsonOutput parameter with default false
 ): Promise<void> {
-  const baseUrl = (process.env.APP_OLLAMA_URL || 'http://localhost:11434')
-    .trim()
-    .replace(/\/+$/, '');
-  const chatEndpoint = `${baseUrl}/api/chat`;
-
+  let chatEndpoint: string | undefined;
   const startTime = process.hrtime.bigint();
 
   try {
+    const parsed = parseModelWithHost(model);
+    const baseUrl =
+      parsed.host ??
+      normalizeOllamaHost(process.env.APP_OLLAMA_URL?.trim() || 'http://localhost:11434');
+    chatEndpoint = `${baseUrl}/api/chat`;
+
     const requestBody: any = {
-      model: model,
+      model: parsed.model,
       messages: messages,
       stream: true,
     };
@@ -40,6 +45,7 @@ export async function chatWithOllama(
 
     const response = await fetch(chatEndpoint, {
       method: 'POST',
+      redirect: 'error',
       headers: {
         'Content-Type': 'application/json',
       },
@@ -83,7 +89,9 @@ export async function chatWithOllama(
             const durationMs = Number(endTime - startTime) / 1_000_000;
             if (!jsonOutput) {
               // Only log if not in JSON output mode
-              console.log(`Ollama API call to ${model} took ${durationMs.toFixed(2)} ms`);
+              console.log(
+                `Ollama API call to ${parsed.model} (${chatEndpoint}) took ${durationMs.toFixed(2)} ms`
+              );
             }
             return;
           }
@@ -97,13 +105,16 @@ export async function chatWithOllama(
         }
       }
     }
-  } catch (error: any) {
+  } catch (error) {
     const endTime = process.hrtime.bigint();
     const durationMs = Number(endTime - startTime) / 1_000_000;
     if (!jsonOutput) {
       // Only log error if not in JSON output mode
-      console.error(`Ollama API call to ${model} failed after ${durationMs.toFixed(2)} ms`);
+      console.error(
+        `Ollama API call to ${chatEndpoint ?? 'invalid endpoint'} failed after ${durationMs.toFixed(2)} ms`
+      );
     }
-    onError(error);
+    const message = getErrorMessage(error);
+    onError(new Error(chatEndpoint ? `${chatEndpoint}: ${message}` : message));
   }
 }
